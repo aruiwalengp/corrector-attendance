@@ -1,0 +1,721 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+
+const COMPANY = "The Corrector";
+
+const PALETTE = ["#c8860a","#4a8ac8","#8a4ac8","#4ac88a","#c84a8a","#c84a4a","#4ac8c8","#8ac84a","#888"];
+
+const INITIAL_DEPTS = [
+  { id: 1, name: "Editorial", color: "#c8860a" },
+  { id: 2, name: "Content", color: "#4a8ac8" },
+  { id: 3, name: "Design", color: "#8a4ac8" },
+  { id: 4, name: "Tech", color: "#4ac88a" },
+  { id: 5, name: "HR", color: "#c84a8a" },
+];
+
+const INITIAL_EMPLOYEES = [
+  { id: 1, name: "Aryan Mehta", role: "Senior Editor", department: "Editorial", phone: "9876543210", email: "aryan@thecorrector.in", address: "", dob: "", anniversary: "", spouseName: "", spousePhone: "", aadhaar: "", avatar: "AM" },
+  { id: 2, name: "Priya Sharma", role: "Content Lead", department: "Content", phone: "9876543211", email: "priya@thecorrector.in", address: "", dob: "", anniversary: "", spouseName: "", spousePhone: "", aadhaar: "", avatar: "PS" },
+  { id: 3, name: "Dev Kapoor", role: "Fact Checker", department: "Editorial", phone: "9876543212", email: "dev@thecorrector.in", address: "", dob: "", anniversary: "", spouseName: "", spousePhone: "", aadhaar: "", avatar: "DK" },
+];
+
+const BLANK_EMP = { name: "", role: "", department: "", phone: "", email: "", address: "", dob: "", anniversary: "", spouseName: "", spousePhone: "", aadhaar: "" };
+
+const makeAvatar = (name) => name.split(" ").map(w => w[0]).join("").toUpperCase().slice(0, 2);
+const formatTime = (date) => date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const formatDate = (date) => date.toLocaleDateString("en-IN", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+const formatShortDate = (date) => new Date(date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+
+function generateMockHistory() {
+  const history = [];
+  const today = new Date();
+  for (let i = 6; i >= 1; i--) {
+    const d = new Date(today); d.setDate(today.getDate() - i);
+    const day = d.getDay();
+    if (day !== 0 && day !== 6) {
+      const inH = 8 + Math.floor(Math.random() * 2), inM = Math.floor(Math.random() * 60);
+      const outH = 17 + Math.floor(Math.random() * 2), outM = Math.floor(Math.random() * 60);
+      const ci = new Date(d); ci.setHours(inH, inM, 0);
+      const co = new Date(d); co.setHours(outH, outM, 0);
+      history.push({ id: i, date: d.toISOString(), checkIn: ci.toISOString(), checkOut: co.toISOString(), hours: ((co - ci) / 3600000).toFixed(1), location: "The Corrector HQ", status: inH <= 9 ? "on-time" : "late" });
+    }
+  }
+  return history;
+}
+
+const getDeptColor = (depts, name) => depts.find(d => d.name === name)?.color || "#888";
+
+// ── Shared UI primitives ──
+const inp = { width: "100%", background: "#0a0a0a", border: "1px solid #2a2a2a", borderRadius: 4, padding: "9px 12px", color: "#f5f0e8", fontSize: 13, outline: "none", boxSizing: "border-box" };
+
+const FI = ({ label, value, onChange, placeholder, type = "text", half }) => (
+  <div style={{ marginBottom: 12, ...(half ? { flex: 1 } : {}) }}>
+    <div style={{ fontSize: 10, color: "#555", letterSpacing: "0.12em", marginBottom: 5, textTransform: "uppercase" }}>{label}</div>
+    <input type={type} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder || ""}
+      style={inp}
+      onFocus={e => e.target.style.borderColor = "#c8860a"}
+      onBlur={e => e.target.style.borderColor = "#2a2a2a"} />
+  </div>
+);
+
+const TA = ({ label, value, onChange, placeholder }) => (
+  <div style={{ marginBottom: 12 }}>
+    <div style={{ fontSize: 10, color: "#555", letterSpacing: "0.12em", marginBottom: 5, textTransform: "uppercase" }}>{label}</div>
+    <textarea value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder || ""} rows={2}
+      style={{ ...inp, resize: "vertical", fontFamily: "Georgia, serif" }}
+      onFocus={e => e.target.style.borderColor = "#c8860a"}
+      onBlur={e => e.target.style.borderColor = "#2a2a2a"} />
+  </div>
+);
+
+const SectionHead = ({ children }) => (
+  <div style={{ fontSize: 10, letterSpacing: "0.2em", color: "#c8860a", textTransform: "uppercase", borderBottom: "1px solid #1e1e1e", paddingBottom: 8, marginBottom: 14, marginTop: 6 }}>{children}</div>
+);
+
+const Modal = ({ children, onClose, maxW = 500 }) => (
+  <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.9)", zIndex: 600, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+    <div style={{ background: "#111", border: "1px solid #2a2a2a", borderRadius: 4, width: "100%", maxWidth: maxW, maxHeight: "92vh", overflowY: "auto", padding: 26 }}>
+      {children}
+    </div>
+  </div>
+);
+
+const Btn = ({ onClick, children, variant = "ghost", style = {} }) => {
+  const base = { padding: "9px 16px", borderRadius: 4, cursor: "pointer", fontSize: 13, fontFamily: "Georgia, serif", border: "none" };
+  const variants = {
+    gold: { ...base, background: "linear-gradient(135deg, #c8860a, #f5c842)", color: "#000", fontWeight: 700 },
+    ghost: { ...base, background: "transparent", border: "1px solid #2a2a2a", color: "#777" },
+    danger: { ...base, background: "#1a0808", border: "1px solid #3a1010", color: "#f88" },
+  };
+  return <button onClick={onClick} style={{ ...variants[variant], ...style }}>{children}</button>;
+};
+
+const Toast = ({ toast }) => toast ? (
+  <div style={{ position: "fixed", top: 20, right: 20, zIndex: 1000, background: toast.type === "error" ? "#2a0808" : toast.type === "info" ? "#08102a" : "#082a08", border: `1px solid ${toast.type === "error" ? "#5a1010" : toast.type === "info" ? "#10305a" : "#105a10"}`, borderRadius: 4, padding: "11px 18px", fontSize: 13, color: toast.type === "error" ? "#f88" : toast.type === "info" ? "#88f" : "#8f8", maxWidth: 280, zIndex: 1001 }}>{toast.msg}</div>
+) : null;
+
+const GOLDBAR = { height: "3px", background: "linear-gradient(90deg, #c8860a, #f5c842, #c8860a)" };
+const PAGE = { minHeight: "100vh", background: "#0a0a0a", fontFamily: "'Georgia', serif", color: "#f5f0e8" };
+
+export default function App() {
+  const [view, setView] = useState("login");
+  const [departments, setDepartments] = useState(INITIAL_DEPTS);
+  const [employees, setEmployees] = useState(INITIAL_EMPLOYEES);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [tab, setTab] = useState("checkin");
+  const [time, setTime] = useState(new Date());
+  const [cameraActive, setCameraActive] = useState(false);
+  const [capturedSnap, setCapturedSnap] = useState(null);
+  const [checkedIn, setCheckedIn] = useState(false);
+  const [checkInTime, setCheckInTime] = useState(null);
+  const [checkOutTime, setCheckOutTime] = useState(null);
+  const [location, setLocation] = useState(null);
+  const [locationStatus, setLocationStatus] = useState("idle");
+  const [history, setHistory] = useState(generateMockHistory());
+  const [flash, setFlash] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [adminTab, setAdminTab] = useState("overview");
+
+  // Modals
+  const [empModal, setEmpModal] = useState(null); // null | "add" | "edit" | "view"
+  const [editingEmp, setEditingEmp] = useState(null);
+  const [empForm, setEmpForm] = useState(BLANK_EMP);
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [deptModal, setDeptModal] = useState(false);
+  const [newDeptName, setNewDeptName] = useState("");
+  const [newDeptColor, setNewDeptColor] = useState(PALETTE[0]);
+  const [editDept, setEditDept] = useState(null);
+  const [viewEmp, setViewEmp] = useState(null);
+
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+
+  useEffect(() => { const t = setInterval(() => setTime(new Date()), 1000); return () => clearInterval(t); }, []);
+
+  useEffect(() => {
+    if (view === "employee" && !location) {
+      setLocationStatus("loading");
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          pos => { setLocation({ lat: pos.coords.latitude.toFixed(4), lng: pos.coords.longitude.toFixed(4), label: "The Corrector HQ" }); setLocationStatus("done"); },
+          () => { setLocation({ lat: "19.0760", lng: "72.8777", label: "The Corrector HQ" }); setLocationStatus("done"); },
+          { timeout: 8000 }
+        );
+      } else { setLocation({ lat: "19.0760", lng: "72.8777", label: "The Corrector HQ" }); setLocationStatus("done"); }
+    }
+  }, [view]);
+
+  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 3000); return () => clearTimeout(t); } }, [toast]);
+
+  const showToast = (msg, type = "success") => setToast({ msg, type });
+
+  const startCamera = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+      streamRef.current = stream;
+      if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play(); }
+      setCameraActive(true); setCapturedSnap(null);
+    } catch { showToast("Camera access denied. Using mock photo.", "info"); setCapturedSnap("mock"); }
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+    setCameraActive(false);
+  }, []);
+
+  const captureSnap = () => {
+    setFlash(true); setTimeout(() => setFlash(false), 300);
+    if (canvasRef.current && videoRef.current && cameraActive) {
+      const ctx = canvasRef.current.getContext("2d");
+      canvasRef.current.width = videoRef.current.videoWidth || 320;
+      canvasRef.current.height = videoRef.current.videoHeight || 240;
+      ctx.drawImage(videoRef.current, 0, 0);
+      setCapturedSnap(canvasRef.current.toDataURL("image/jpeg")); stopCamera();
+    } else { setCapturedSnap("mock"); stopCamera(); }
+  };
+
+  const handleCheckIn = () => {
+    if (!capturedSnap) { showToast("Please capture a selfie first!", "error"); return; }
+    if (!location) { showToast("Location not detected yet!", "error"); return; }
+    const now = new Date();
+    setCheckedIn(true); setCheckInTime(now);
+    setHistory(prev => [{ id: Date.now(), date: now.toISOString(), checkIn: now.toISOString(), checkOut: null, hours: null, location: location.label, status: now.getHours() <= 9 ? "on-time" : "late" }, ...prev]);
+    showToast("✅ Checked in successfully!"); setTab("status");
+  };
+
+  const handleCheckOut = () => {
+    const now = new Date(); setCheckOutTime(now);
+    setCheckedIn(false);
+    setHistory(prev => prev.map((r, i) => i === 0 ? { ...r, checkOut: now.toISOString(), hours: ((now - checkInTime) / 3600000).toFixed(1) } : r));
+    showToast("👋 Checked out!"); setCapturedSnap(null); setLocation(null); setLocationStatus("idle");
+  };
+
+  // ── Employee CRUD ──
+  const ef = (k) => (v) => setEmpForm(f => ({ ...f, [k]: v }));
+
+  const openAdd = () => { setEmpForm({ ...BLANK_EMP, department: departments[0]?.name || "" }); setEditingEmp(null); setEmpModal("add"); };
+  const openEdit = (emp) => { setEmpForm({ name: emp.name, role: emp.role, department: emp.department, phone: emp.phone, email: emp.email, address: emp.address || "", dob: emp.dob || "", anniversary: emp.anniversary || "", spouseName: emp.spouseName || "", spousePhone: emp.spousePhone || "", aadhaar: emp.aadhaar || "" }); setEditingEmp(emp); setEmpModal("edit"); };
+  const openView = (emp) => { setViewEmp(emp); setEmpModal("view"); };
+
+  const saveEmp = () => {
+    if (!empForm.name.trim() || !empForm.role.trim()) { showToast("Name and role are required!", "error"); return; }
+    if (empForm.aadhaar && !/^\d{12}$/.test(empForm.aadhaar.replace(/\s/g, ""))) { showToast("Aadhaar must be 12 digits!", "error"); return; }
+    if (editingEmp) {
+      setEmployees(prev => prev.map(e => e.id === editingEmp.id ? { ...e, ...empForm, avatar: makeAvatar(empForm.name) } : e));
+      showToast("✅ Employee updated!");
+    } else {
+      setEmployees(prev => [...prev, { id: Date.now(), ...empForm, avatar: makeAvatar(empForm.name) }]);
+      showToast("✅ Employee added!");
+    }
+    setEmpModal(null);
+  };
+
+  const deleteEmp = (id) => { setEmployees(prev => prev.filter(e => e.id !== id)); setDeleteConfirm(null); showToast("Employee removed.", "info"); };
+
+  // ── Department CRUD ──
+  const saveDept = () => {
+    if (!newDeptName.trim()) { showToast("Department name required!", "error"); return; }
+    if (editDept) {
+      setDepartments(prev => prev.map(d => d.id === editDept.id ? { ...d, name: newDeptName.trim(), color: newDeptColor } : d));
+      setEmployees(prev => prev.map(e => e.department === editDept.name ? { ...e, department: newDeptName.trim() } : e));
+      showToast("✅ Department updated!");
+    } else {
+      if (departments.find(d => d.name.toLowerCase() === newDeptName.trim().toLowerCase())) { showToast("Department already exists!", "error"); return; }
+      setDepartments(prev => [...prev, { id: Date.now(), name: newDeptName.trim(), color: newDeptColor }]);
+      showToast("✅ Department added!");
+    }
+    setNewDeptName(""); setNewDeptColor(PALETTE[0]); setEditDept(null);
+  };
+
+  const deleteDept = (id, name) => {
+    if (employees.some(e => e.department === name)) { showToast("Reassign employees before deleting!", "error"); return; }
+    setDepartments(prev => prev.filter(d => d.id !== id)); showToast("Department removed.", "info");
+  };
+
+  const totalHours = history.filter(r => r.hours).reduce((a, r) => a + parseFloat(r.hours), 0).toFixed(1);
+  const presentDays = history.filter(r => r.checkIn).length;
+  const onTimeDays = history.filter(r => r.status === "on-time").length;
+
+  // Masked aadhaar
+  const maskAadhaar = (a) => a ? a.replace(/\s/g, "").replace(/(\d{4})(\d{4})(\d{4})/, "$1 **** ****") : "—";
+
+  // ── LOGIN ──
+  if (view === "login") return (
+    <div style={{ ...PAGE, display: "flex", alignItems: "center", justifyContent: "center", position: "relative", overflow: "hidden" }}>
+      <div style={{ position: "absolute", inset: 0, backgroundImage: "radial-gradient(ellipse at 20% 50%, #1a0a00 0%, transparent 60%), radial-gradient(ellipse at 80% 20%, #0a1a00 0%, transparent 50%)" }} />
+      <div style={{ position: "absolute", top: 0, left: 0, right: 0, ...GOLDBAR }} />
+      <Toast toast={toast} />
+      <div style={{ width: "100%", maxWidth: 420, padding: "0 20px", position: "relative", zIndex: 1 }}>
+        <div style={{ textAlign: "center", marginBottom: 36 }}>
+          <div style={{ fontSize: 11, letterSpacing: "0.4em", color: "#c8860a", textTransform: "uppercase", marginBottom: 8 }}>Attendance Portal</div>
+          <h1 style={{ fontSize: 32, fontWeight: 700, color: "#f5f0e8", margin: "0 0 4px", fontStyle: "italic" }}>{COMPANY}</h1>
+          <div style={{ width: 60, height: 2, background: "linear-gradient(90deg, transparent, #c8860a, transparent)", margin: "10px auto 0" }} />
+        </div>
+        <div style={{ background: "#111", border: "1px solid #2a2a2a", borderRadius: 4, padding: 26 }}>
+          <p style={{ color: "#555", fontSize: 12, textAlign: "center", marginBottom: 18, letterSpacing: "0.05em" }}>Select your profile</p>
+          {employees.map(emp => (
+            <button key={emp.id} onClick={() => { setCurrentUser(emp); setView("employee"); }}
+              style={{ width: "100%", background: "transparent", border: "1px solid #222", borderRadius: 4, padding: "11px 14px", marginBottom: 7, display: "flex", alignItems: "center", gap: 12, cursor: "pointer", color: "#f5f0e8" }}
+              onMouseEnter={e => { e.currentTarget.style.borderColor = "#c8860a"; e.currentTarget.style.background = "#1a1000"; }}
+              onMouseLeave={e => { e.currentTarget.style.borderColor = "#222"; e.currentTarget.style.background = "transparent"; }}>
+              <div style={{ width: 36, height: 36, borderRadius: "50%", background: `linear-gradient(135deg, ${getDeptColor(departments, emp.department)}, #f5c842)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700, color: "#000", flexShrink: 0 }}>{emp.avatar}</div>
+              <div style={{ textAlign: "left", flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{emp.name}</div>
+                <div style={{ fontSize: 11, color: "#555", marginTop: 1 }}>{emp.role} · {emp.department}</div>
+              </div>
+              <span style={{ color: "#c8860a" }}>→</span>
+            </button>
+          ))}
+          <div style={{ borderTop: "1px solid #1e1e1e", marginTop: 12, paddingTop: 12 }}>
+            <button onClick={() => setView("admin")}
+              style={{ width: "100%", background: "transparent", border: "1px dashed #222", borderRadius: 4, padding: "9px", cursor: "pointer", color: "#444", fontSize: 12 }}
+              onMouseEnter={e => { e.currentTarget.style.color = "#c8860a"; e.currentTarget.style.borderColor = "#c8860a"; }}
+              onMouseLeave={e => { e.currentTarget.style.color = "#444"; e.currentTarget.style.borderColor = "#222"; }}>
+              ⚙ Admin Dashboard
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  // ── ADMIN ──
+  if (view === "admin") return (
+    <div style={PAGE}>
+      <div style={GOLDBAR} />
+      <Toast toast={toast} />
+
+      {/* ── Employee Add/Edit Modal ── */}
+      {(empModal === "add" || empModal === "edit") && (
+        <Modal onClose={() => setEmpModal(null)}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+            <div style={{ fontSize: 17, fontWeight: 700, fontStyle: "italic" }}>{empModal === "edit" ? "Edit Employee" : "Add New Employee"}</div>
+            <button onClick={() => setEmpModal(null)} style={{ background: "transparent", border: "none", color: "#555", cursor: "pointer", fontSize: 22 }}>×</button>
+          </div>
+
+          {/* Avatar preview */}
+          <div style={{ textAlign: "center", marginBottom: 18 }}>
+            <div style={{ width: 52, height: 52, borderRadius: "50%", background: `linear-gradient(135deg, ${getDeptColor(departments, empForm.department)}, #f5c842)`, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 16, fontWeight: 700, color: "#000" }}>
+              {empForm.name ? makeAvatar(empForm.name) : "?"}
+            </div>
+          </div>
+
+          <SectionHead>Basic Info</SectionHead>
+          <FI label="Full Name *" value={empForm.name} onChange={ef("name")} placeholder="e.g. Rahul Verma" />
+          <div style={{ display: "flex", gap: 10 }}>
+            <FI label="Job Role *" value={empForm.role} onChange={ef("role")} placeholder="e.g. Sub Editor" half />
+            <FI label="Phone" value={empForm.phone} onChange={ef("phone")} placeholder="9876543210" type="tel" half />
+          </div>
+          <FI label="Email" value={empForm.email} onChange={ef("email")} placeholder="rahul@thecorrector.in" type="email" />
+
+          {/* Department selector */}
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 10, color: "#555", letterSpacing: "0.12em", marginBottom: 7, textTransform: "uppercase" }}>Department</div>
+            {departments.length === 0 ? (
+              <div style={{ fontSize: 12, color: "#555", padding: "8px 0" }}>No departments yet. Add one in the Departments tab.</div>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+                {departments.map(d => (
+                  <button key={d.id} onClick={() => setEmpForm(f => ({ ...f, department: d.name }))}
+                    style={{ padding: "5px 13px", borderRadius: 20, border: `1px solid ${empForm.department === d.name ? d.color : "#222"}`, background: empForm.department === d.name ? `${d.color}22` : "transparent", color: empForm.department === d.name ? d.color : "#555", cursor: "pointer", fontSize: 12 }}>
+                    {d.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <SectionHead>Address & Identity</SectionHead>
+          <TA label="Address" value={empForm.address} onChange={ef("address")} placeholder="Full residential address" />
+          <FI label="Aadhaar Number" value={empForm.aadhaar} onChange={ef("aadhaar")} placeholder="12-digit Aadhaar number" type="tel" />
+
+          <SectionHead>Personal Details</SectionHead>
+          <div style={{ display: "flex", gap: 10 }}>
+            <FI label="Date of Birth" value={empForm.dob} onChange={ef("dob")} type="date" half />
+            <FI label="Marriage Anniversary" value={empForm.anniversary} onChange={ef("anniversary")} type="date" half />
+          </div>
+
+          <SectionHead>Spouse Details</SectionHead>
+          <div style={{ display: "flex", gap: 10 }}>
+            <FI label="Spouse Name" value={empForm.spouseName} onChange={ef("spouseName")} placeholder="Spouse full name" half />
+            <FI label="Spouse Phone" value={empForm.spousePhone} onChange={ef("spousePhone")} placeholder="9876543210" type="tel" half />
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 14 }}>
+            <Btn onClick={() => setEmpModal(null)}>Cancel</Btn>
+            <Btn onClick={saveEmp} variant="gold">{empModal === "edit" ? "Save Changes" : "Add Employee"}</Btn>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Employee View Modal ── */}
+      {empModal === "view" && viewEmp && (
+        <Modal onClose={() => setEmpModal(null)}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+            <div style={{ fontSize: 17, fontWeight: 700, fontStyle: "italic" }}>Employee Profile</div>
+            <button onClick={() => setEmpModal(null)} style={{ background: "transparent", border: "none", color: "#555", cursor: "pointer", fontSize: 22 }}>×</button>
+          </div>
+          <div style={{ textAlign: "center", marginBottom: 20 }}>
+            <div style={{ width: 64, height: 64, borderRadius: "50%", background: `linear-gradient(135deg, ${getDeptColor(departments, viewEmp.department)}, #f5c842)`, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 20, fontWeight: 700, color: "#000", marginBottom: 10 }}>{viewEmp.avatar}</div>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>{viewEmp.name}</div>
+            <div style={{ fontSize: 13, color: "#666", marginTop: 3 }}>{viewEmp.role}</div>
+            <span style={{ fontSize: 11, padding: "3px 12px", borderRadius: 20, background: `${getDeptColor(departments, viewEmp.department)}22`, color: getDeptColor(departments, viewEmp.department), border: `1px solid ${getDeptColor(departments, viewEmp.department)}44`, display: "inline-block", marginTop: 8 }}>{viewEmp.department}</span>
+          </div>
+
+          {[
+            { section: "Contact", rows: [["📞 Phone", viewEmp.phone || "—"], ["✉ Email", viewEmp.email || "—"]] },
+            { section: "Address & Identity", rows: [["🏠 Address", viewEmp.address || "—"], ["🪪 Aadhaar", maskAadhaar(viewEmp.aadhaar)]] },
+            { section: "Personal", rows: [["🎂 Date of Birth", viewEmp.dob ? new Date(viewEmp.dob).toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" }) : "—"], ["💍 Anniversary", viewEmp.anniversary ? new Date(viewEmp.anniversary).toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" }) : "—"]] },
+            { section: "Spouse", rows: [["👤 Spouse Name", viewEmp.spouseName || "—"], ["📞 Spouse Phone", viewEmp.spousePhone || "—"]] },
+          ].map(({ section, rows }) => (
+            <div key={section} style={{ marginBottom: 16 }}>
+              <SectionHead>{section}</SectionHead>
+              {rows.map(([label, val]) => (
+                <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", padding: "7px 0", borderBottom: "1px solid #141414" }}>
+                  <span style={{ fontSize: 12, color: "#555", flexShrink: 0, marginRight: 16 }}>{label}</span>
+                  <span style={{ fontSize: 13, color: "#ddd", textAlign: "right", wordBreak: "break-word" }}>{val}</span>
+                </div>
+              ))}
+            </div>
+          ))}
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 16 }}>
+            <Btn onClick={() => { openEdit(viewEmp); }}>✏ Edit</Btn>
+            <Btn onClick={() => setEmpModal(null)} variant="gold">Close</Btn>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Delete Confirm ── */}
+      {deleteConfirm && (
+        <Modal maxW={320} onClose={() => setDeleteConfirm(null)}>
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: 34, marginBottom: 10 }}>⚠️</div>
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>Remove Employee?</div>
+            <div style={{ fontSize: 13, color: "#666", marginBottom: 22 }}>This will remove <strong style={{ color: "#f5f0e8" }}>{deleteConfirm.name}</strong> from the system.</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <Btn onClick={() => setDeleteConfirm(null)}>Cancel</Btn>
+              <Btn onClick={() => deleteEmp(deleteConfirm.id)} variant="danger">Remove</Btn>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Dept Modal ── */}
+      {deptModal && (
+        <Modal maxW={400} onClose={() => { setDeptModal(false); setEditDept(null); setNewDeptName(""); setNewDeptColor(PALETTE[0]); }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+            <div style={{ fontSize: 16, fontWeight: 700, fontStyle: "italic" }}>Manage Departments</div>
+            <button onClick={() => { setDeptModal(false); setEditDept(null); setNewDeptName(""); }} style={{ background: "transparent", border: "none", color: "#555", cursor: "pointer", fontSize: 22 }}>×</button>
+          </div>
+
+          {/* Existing depts */}
+          <div style={{ marginBottom: 18 }}>
+            {departments.map(d => (
+              <div key={d.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", background: "#0d0d0d", border: "1px solid #1a1a1a", borderRadius: 4, marginBottom: 7 }}>
+                <div style={{ width: 12, height: 12, borderRadius: "50%", background: d.color, flexShrink: 0 }} />
+                <span style={{ flex: 1, fontSize: 14, color: d.color }}>{d.name}</span>
+                <span style={{ fontSize: 11, color: "#444" }}>{employees.filter(e => e.department === d.name).length} staff</span>
+                <button onClick={() => { setEditDept(d); setNewDeptName(d.name); setNewDeptColor(d.color); }}
+                  style={{ background: "transparent", border: "1px solid #222", borderRadius: 4, padding: "4px 10px", color: "#888", cursor: "pointer", fontSize: 11 }}>✏</button>
+                <button onClick={() => deleteDept(d.id, d.name)}
+                  style={{ background: "transparent", border: "1px solid #3a1010", borderRadius: 4, padding: "4px 10px", color: "#c84", cursor: "pointer", fontSize: 11 }}>✕</button>
+              </div>
+            ))}
+          </div>
+
+          <SectionHead>{editDept ? `Editing: ${editDept.name}` : "Add New Department"}</SectionHead>
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 10, color: "#555", letterSpacing: "0.12em", marginBottom: 5, textTransform: "uppercase" }}>Department Name</div>
+            <input value={newDeptName} onChange={e => setNewDeptName(e.target.value)} placeholder="e.g. Finance"
+              style={inp}
+              onFocus={e => e.target.style.borderColor = "#c8860a"}
+              onBlur={e => e.target.style.borderColor = "#2a2a2a"} />
+          </div>
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 10, color: "#555", letterSpacing: "0.12em", marginBottom: 8, textTransform: "uppercase" }}>Color</div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {PALETTE.map(c => (
+                <button key={c} onClick={() => setNewDeptColor(c)}
+                  style={{ width: 28, height: 28, borderRadius: "50%", background: c, border: `3px solid ${newDeptColor === c ? "#fff" : "transparent"}`, cursor: "pointer", flexShrink: 0 }} />
+              ))}
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", background: `${newDeptColor}11`, border: `1px solid ${newDeptColor}33`, borderRadius: 4, marginBottom: 14 }}>
+            <div style={{ width: 10, height: 10, borderRadius: "50%", background: newDeptColor }} />
+            <span style={{ fontSize: 13, color: newDeptColor }}>{newDeptName || "Preview"}</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <Btn onClick={() => { setEditDept(null); setNewDeptName(""); setNewDeptColor(PALETTE[0]); }}>Clear</Btn>
+            <Btn onClick={saveDept} variant="gold">{editDept ? "Update" : "Add Department"}</Btn>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Admin Page ── */}
+      <div style={{ maxWidth: 900, margin: "0 auto", padding: "26px 18px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24 }}>
+          <div>
+            <div style={{ fontSize: 10, letterSpacing: "0.4em", color: "#c8860a", textTransform: "uppercase" }}>Admin Panel</div>
+            <h2 style={{ fontSize: 24, fontStyle: "italic", margin: "4px 0 0", fontWeight: 700 }}>{COMPANY}</h2>
+          </div>
+          <Btn onClick={() => setView("login")}>← Logout</Btn>
+        </div>
+
+        <div style={{ display: "flex", gap: 4, marginBottom: 22, flexWrap: "wrap" }}>
+          {[["overview", "📊 Overview"], ["employees", "👥 Employees"], ["departments", "🏷 Departments"], ["logs", "📋 Logs"]].map(([key, label]) => (
+            <button key={key} onClick={() => setAdminTab(key)}
+              style={{ padding: "9px 16px", background: adminTab === key ? "#1a1000" : "transparent", border: `1px solid ${adminTab === key ? "#c8860a" : "#1e1e1e"}`, borderRadius: 4, color: adminTab === key ? "#f5c842" : "#555", cursor: "pointer", fontSize: 12, fontFamily: "Georgia, serif" }}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* OVERVIEW */}
+        {adminTab === "overview" && (
+          <div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 18 }}>
+              {[{ label: "Total Staff", value: employees.length, icon: "👥" }, { label: "Present Today", value: checkedIn ? 1 : 0, icon: "✅" }, { label: "Avg Hours", value: (totalHours / Math.max(presentDays, 1)).toFixed(1) + "h", icon: "⏱" }, { label: "On-Time Rate", value: presentDays > 0 ? Math.round((onTimeDays / presentDays) * 100) + "%" : "—", icon: "📊" }].map(s => (
+                <div key={s.label} style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, padding: "16px 12px" }}>
+                  <div style={{ fontSize: 18, marginBottom: 6 }}>{s.icon}</div>
+                  <div style={{ fontSize: 20, fontWeight: 700, color: "#f5c842" }}>{s.value}</div>
+                  <div style={{ fontSize: 10, color: "#555", marginTop: 4, letterSpacing: "0.05em" }}>{s.label}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, padding: 18 }}>
+              <SectionHead>Department Breakdown</SectionHead>
+              {departments.map(dept => {
+                const count = employees.filter(e => e.department === dept.name).length;
+                return (
+                  <div key={dept.id} style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 9 }}>
+                    <div style={{ fontSize: 12, color: "#aaa", width: 90 }}>{dept.name}</div>
+                    <div style={{ flex: 1, height: 5, background: "#1a1a1a", borderRadius: 3 }}>
+                      <div style={{ height: "100%", width: `${employees.length ? (count / employees.length) * 100 : 0}%`, background: dept.color, borderRadius: 3 }} />
+                    </div>
+                    <div style={{ fontSize: 12, color: dept.color, width: 18, textAlign: "right" }}>{count}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* EMPLOYEES */}
+        {adminTab === "employees" && (
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div style={{ fontSize: 12, color: "#555" }}>{employees.length} employees</div>
+              <Btn onClick={openAdd} variant="gold">+ Add Employee</Btn>
+            </div>
+            <div style={{ display: "grid", gap: 8 }}>
+              {employees.map(emp => {
+                const dc = getDeptColor(departments, emp.department);
+                return (
+                  <div key={emp.id} style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, padding: "14px 18px", display: "flex", alignItems: "center", gap: 12 }}>
+                    <div style={{ width: 42, height: 42, borderRadius: "50%", background: `linear-gradient(135deg, ${dc}, #f5c842)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700, color: "#000", flexShrink: 0 }}>{emp.avatar}</div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>{emp.name}</div>
+                      <div style={{ fontSize: 11, color: "#555", marginTop: 2 }}>{emp.role}</div>
+                      <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
+                        <span style={{ fontSize: 10, padding: "2px 9px", borderRadius: 20, background: `${dc}22`, color: dc, border: `1px solid ${dc}44` }}>{emp.department}</span>
+                        {emp.phone && <span style={{ fontSize: 11, color: "#444" }}>📞 {emp.phone}</span>}
+                        {emp.dob && <span style={{ fontSize: 11, color: "#444" }}>🎂 {new Date(emp.dob).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}</span>}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                      <button onClick={() => openView(emp)} style={{ padding: "6px 11px", background: "transparent", border: "1px solid #1e1e1e", borderRadius: 4, color: "#888", cursor: "pointer", fontSize: 11 }}>👁</button>
+                      <button onClick={() => openEdit(emp)} style={{ padding: "6px 11px", background: "transparent", border: "1px solid #222", borderRadius: 4, color: "#aaa", cursor: "pointer", fontSize: 11 }}>✏</button>
+                      <button onClick={() => setDeleteConfirm(emp)} style={{ padding: "6px 11px", background: "transparent", border: "1px solid #3a1010", borderRadius: 4, color: "#c84", cursor: "pointer", fontSize: 11 }}>✕</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* DEPARTMENTS */}
+        {adminTab === "departments" && (
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div style={{ fontSize: 12, color: "#555" }}>{departments.length} departments</div>
+              <Btn onClick={() => { setEditDept(null); setNewDeptName(""); setNewDeptColor(PALETTE[0]); setDeptModal(true); }} variant="gold">+ Manage Departments</Btn>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10 }}>
+              {departments.map(d => {
+                const count = employees.filter(e => e.department === d.name).length;
+                return (
+                  <div key={d.id} style={{ background: "#111", border: `1px solid ${d.color}33`, borderRadius: 4, padding: "18px 16px" }}>
+                    <div style={{ width: 10, height: 10, borderRadius: "50%", background: d.color, marginBottom: 10 }} />
+                    <div style={{ fontSize: 15, fontWeight: 600, color: d.color }}>{d.name}</div>
+                    <div style={{ fontSize: 12, color: "#555", marginTop: 4 }}>{count} employee{count !== 1 ? "s" : ""}</div>
+                    <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
+                      <button onClick={() => { setEditDept(d); setNewDeptName(d.name); setNewDeptColor(d.color); setDeptModal(true); }}
+                        style={{ flex: 1, padding: "5px", background: "transparent", border: "1px solid #222", borderRadius: 4, color: "#777", cursor: "pointer", fontSize: 11 }}>✏ Edit</button>
+                      <button onClick={() => deleteDept(d.id, d.name)}
+                        style={{ padding: "5px 9px", background: "transparent", border: "1px solid #3a1010", borderRadius: 4, color: "#c84", cursor: "pointer", fontSize: 11 }}>✕</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* LOGS */}
+        {adminTab === "logs" && (
+          <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, overflow: "hidden" }}>
+            <div style={{ padding: "12px 18px", borderBottom: "1px solid #1a1a1a", display: "flex", justifyContent: "space-between" }}>
+              <span style={{ fontSize: 10, letterSpacing: "0.15em", color: "#c8860a", textTransform: "uppercase" }}>Attendance Log</span>
+              <span style={{ fontSize: 11, color: "#444" }}>{history.length} records</span>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: "#0d0d0d" }}>
+                    {["Date", "Employee", "Check In", "Check Out", "Hours", "Status"].map(h => (
+                      <th key={h} style={{ padding: "10px 14px", textAlign: "left", color: "#444", fontWeight: 400, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", borderBottom: "1px solid #1a1a1a" }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((r, i) => (
+                    <tr key={r.id} style={{ borderBottom: "1px solid #131313" }}
+                      onMouseEnter={e => e.currentTarget.style.background = "#111"}
+                      onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+                      <td style={{ padding: "10px 14px", color: "#777" }}>{formatShortDate(r.date)}</td>
+                      <td style={{ padding: "10px 14px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                          <div style={{ width: 24, height: 24, borderRadius: "50%", background: "linear-gradient(135deg, #c8860a, #f5c842)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 8, fontWeight: 700, color: "#000" }}>{employees[i % employees.length]?.avatar || "?"}</div>
+                          <span style={{ color: "#ccc" }}>{employees[i % employees.length]?.name || "—"}</span>
+                        </div>
+                      </td>
+                      <td style={{ padding: "10px 14px", color: "#7bc47b" }}>{r.checkIn ? new Date(r.checkIn).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "—"}</td>
+                      <td style={{ padding: "10px 14px", color: "#c47b7b" }}>{r.checkOut ? new Date(r.checkOut).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : <span style={{ color: "#333" }}>Active</span>}</td>
+                      <td style={{ padding: "10px 14px", color: "#f5c842", fontWeight: 600 }}>{r.hours ? r.hours + "h" : "—"}</td>
+                      <td style={{ padding: "10px 14px" }}>
+                        <span style={{ fontSize: 10, padding: "2px 9px", borderRadius: 20, background: r.status === "on-time" ? "#0d1f0d" : "#1f0d0d", color: r.status === "on-time" ? "#5c5" : "#c85", border: `1px solid ${r.status === "on-time" ? "#1a3a1a" : "#3a1a1a"}` }}>
+                          {r.status === "on-time" ? "On Time" : "Late"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  // ── EMPLOYEE VIEW ──
+  return (
+    <div style={PAGE}>
+      <div style={GOLDBAR} />
+      {flash && <div style={{ position: "fixed", inset: 0, background: "white", opacity: 0.6, zIndex: 999, pointerEvents: "none" }} />}
+      <Toast toast={toast} />
+
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: "22px 14px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 22 }}>
+          <div>
+            <div style={{ fontSize: 10, letterSpacing: "0.4em", color: "#c8860a", textTransform: "uppercase" }}>{COMPANY}</div>
+            <div style={{ fontSize: 14, fontWeight: 600, fontStyle: "italic", marginTop: 2 }}>{currentUser?.name}</div>
+            <div style={{ fontSize: 11, color: "#555", marginTop: 1 }}>{currentUser?.role} · {currentUser?.department}</div>
+          </div>
+          <button onClick={() => { stopCamera(); setView("login"); }} style={{ background: "transparent", border: "1px solid #222", borderRadius: 4, padding: "6px 12px", color: "#555", cursor: "pointer", fontSize: 11 }}>← Back</button>
+        </div>
+
+        <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, padding: "20px", textAlign: "center", marginBottom: 14 }}>
+          <div style={{ fontSize: 44, fontWeight: 700, letterSpacing: "0.05em", color: "#f5c842", fontVariantNumeric: "tabular-nums" }}>{formatTime(time)}</div>
+          <div style={{ fontSize: 11, color: "#555", marginTop: 5 }}>{formatDate(time)}</div>
+          {checkedIn && <div style={{ marginTop: 9, fontSize: 12, color: "#5c5", display: "flex", alignItems: "center", justifyContent: "center", gap: 7 }}><span style={{ width: 6, height: 6, background: "#5c5", borderRadius: "50%", display: "inline-block" }} />Active since {formatTime(checkInTime)}</div>}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4, marginBottom: 14 }}>
+          {[["checkin", "Check In"], ["status", "Status"], ["history", "History"]].map(([key, label]) => (
+            <button key={key} onClick={() => setTab(key)} style={{ padding: "8px", background: tab === key ? "#1a1000" : "transparent", border: `1px solid ${tab === key ? "#c8860a" : "#1e1e1e"}`, borderRadius: 4, color: tab === key ? "#f5c842" : "#555", cursor: "pointer", fontSize: 12, fontFamily: "Georgia, serif" }}>{label}</button>
+          ))}
+        </div>
+
+        {tab === "checkin" && (
+          <div>
+            <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, overflow: "hidden", marginBottom: 10 }}>
+              <div style={{ padding: "10px 14px", borderBottom: "1px solid #1a1a1a", fontSize: 10, letterSpacing: "0.15em", color: "#c8860a", textTransform: "uppercase" }}>📷 Selfie Verification</div>
+              <div style={{ padding: 12 }}>
+                <div style={{ position: "relative", background: "#000", borderRadius: 4, overflow: "hidden", aspectRatio: "4/3", marginBottom: 9 }}>
+                  <video ref={videoRef} style={{ width: "100%", height: "100%", objectFit: "cover", display: cameraActive ? "block" : "none", transform: "scaleX(-1)" }} autoPlay muted playsInline />
+                  <canvas ref={canvasRef} style={{ display: "none" }} />
+                  {capturedSnap && capturedSnap !== "mock" && <img src={capturedSnap} alt="snap" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+                  {capturedSnap === "mock" && <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", background: "#0d0d0d" }}><div style={{ fontSize: 40, marginBottom: 6 }}>🤳</div><div style={{ fontSize: 12, color: "#c8860a" }}>Photo Captured</div></div>}
+                  {!cameraActive && !capturedSnap && <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#2a2a2a" }}><div style={{ fontSize: 32, marginBottom: 6 }}>📷</div><div style={{ fontSize: 12 }}>Camera off</div></div>}
+                  {cameraActive && <div style={{ position: "absolute", inset: 0, border: "2px solid #c8860a", borderRadius: 4, pointerEvents: "none" }}><div style={{ position: "absolute", top: 8, left: 8, width: 16, height: 16, borderTop: "2px solid #f5c842", borderLeft: "2px solid #f5c842" }} /><div style={{ position: "absolute", top: 8, right: 8, width: 16, height: 16, borderTop: "2px solid #f5c842", borderRight: "2px solid #f5c842" }} /><div style={{ position: "absolute", bottom: 8, left: 8, width: 16, height: 16, borderBottom: "2px solid #f5c842", borderLeft: "2px solid #f5c842" }} /><div style={{ position: "absolute", bottom: 8, right: 8, width: 16, height: 16, borderBottom: "2px solid #f5c842", borderRight: "2px solid #f5c842" }} /></div>}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 7 }}>
+                  <button onClick={capturedSnap ? () => { setCapturedSnap(null); startCamera(); } : startCamera} style={{ padding: "8px", background: "transparent", border: "1px solid #222", borderRadius: 4, color: "#aaa", cursor: "pointer", fontSize: 12, fontFamily: "Georgia, serif" }}>{capturedSnap ? "↺ Retake" : "Open Camera"}</button>
+                  <button onClick={captureSnap} disabled={!cameraActive} style={{ padding: "8px", background: cameraActive ? "#c8860a" : "#141414", border: "none", borderRadius: 4, color: cameraActive ? "#000" : "#333", cursor: cameraActive ? "pointer" : "not-allowed", fontSize: 12, fontWeight: 600, fontFamily: "Georgia, serif" }}>{capturedSnap ? "✓ Captured" : "Snap!"}</button>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, overflow: "hidden", marginBottom: 10 }}>
+              <div style={{ padding: "10px 14px", borderBottom: "1px solid #1a1a1a", fontSize: 10, letterSpacing: "0.15em", color: "#c8860a", textTransform: "uppercase" }}>📍 Location Verification</div>
+              <div style={{ padding: 12 }}>
+                {locationStatus === "loading" && <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "9px 12px", background: "#0d0d1a", border: "1px solid #1a1a3a", borderRadius: 4 }}><span>🔄</span><div style={{ fontSize: 12, color: "#88f" }}>Detecting your location...</div></div>}
+                {location && <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "9px 12px", background: "#0d1a0d", border: "1px solid #1a3a1a", borderRadius: 4 }}><span>✅</span><div><div style={{ fontSize: 12, color: "#5c5" }}>{location.label}</div><div style={{ fontSize: 10, color: "#3a5a3a", marginTop: 1 }}>{location.lat}°N, {location.lng}°E</div></div></div>}
+              </div>
+            </div>
+
+            {!checkedIn
+              ? <button onClick={handleCheckIn} style={{ width: "100%", padding: "14px", background: capturedSnap && location ? "linear-gradient(135deg, #c8860a, #f5c842)" : "#141414", border: "none", borderRadius: 4, color: capturedSnap && location ? "#000" : "#2a2a2a", cursor: capturedSnap && location ? "pointer" : "not-allowed", fontSize: 14, fontWeight: 700, letterSpacing: "0.05em", fontFamily: "Georgia, serif" }}>CHECK IN</button>
+              : <button onClick={handleCheckOut} style={{ width: "100%", padding: "14px", background: "linear-gradient(135deg, #8a1a1a, #c84a4a)", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 14, fontWeight: 700, letterSpacing: "0.05em", fontFamily: "Georgia, serif" }}>CHECK OUT</button>}
+          </div>
+        )}
+
+        {tab === "status" && (
+          <div>
+            <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, padding: 16, marginBottom: 10 }}>
+              <SectionHead>Today's Status</SectionHead>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+                <div style={{ background: "#0a0a0a", border: "1px solid #1a1a1a", borderRadius: 4, padding: "11px" }}><div style={{ fontSize: 10, color: "#444", marginBottom: 5 }}>CHECK IN</div><div style={{ fontSize: 17, fontWeight: 700, color: checkInTime ? "#5c5" : "#222" }}>{checkInTime ? formatTime(checkInTime) : "—"}</div></div>
+                <div style={{ background: "#0a0a0a", border: "1px solid #1a1a1a", borderRadius: 4, padding: "11px" }}><div style={{ fontSize: 10, color: "#444", marginBottom: 5 }}>CHECK OUT</div><div style={{ fontSize: 17, fontWeight: 700, color: checkOutTime ? "#c85" : "#222" }}>{checkOutTime ? formatTime(checkOutTime) : checkedIn ? <span style={{ color: "#5c5", fontSize: 12 }}>Active ●</span> : "—"}</div></div>
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 9 }}>
+              {[{ label: "Days Present", value: presentDays }, { label: "Total Hours", value: totalHours + "h" }, { label: "On Time", value: onTimeDays + "/" + presentDays }].map(s => (
+                <div key={s.label} style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, padding: "13px 9px", textAlign: "center" }}>
+                  <div style={{ fontSize: 19, fontWeight: 700, color: "#f5c842" }}>{s.value}</div>
+                  <div style={{ fontSize: 10, color: "#555", marginTop: 3 }}>{s.label}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "history" && (
+          <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: 4, overflow: "hidden" }}>
+            <div style={{ padding: "10px 14px", borderBottom: "1px solid #1a1a1a", fontSize: 10, letterSpacing: "0.15em", color: "#c8860a", textTransform: "uppercase" }}>Attendance History</div>
+            {history.map(r => (
+              <div key={r.id} style={{ padding: "11px 14px", borderBottom: "1px solid #131313", display: "flex", alignItems: "center", gap: 9 }}>
+                <div style={{ width: 6, height: 6, borderRadius: "50%", background: r.status === "on-time" ? "#5c5" : "#c85", flexShrink: 0 }} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 12, color: "#ccc" }}>{formatShortDate(r.date)}</div>
+                  <div style={{ fontSize: 11, color: "#3a3a3a", marginTop: 2 }}>
+                    {r.checkIn ? new Date(r.checkIn).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "—"}
+                    {" → "}
+                    {r.checkOut ? new Date(r.checkOut).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : <span style={{ color: "#5c5" }}>Active</span>}
+                  </div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#f5c842" }}>{r.hours ? r.hours + "h" : "—"}</div>
+                  <div style={{ fontSize: 10, color: r.status === "on-time" ? "#3a7a3a" : "#7a3a1a", marginTop: 2 }}>{r.status === "on-time" ? "On Time" : "Late"}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
